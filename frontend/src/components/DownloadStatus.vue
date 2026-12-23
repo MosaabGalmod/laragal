@@ -19,7 +19,7 @@ const megabytes = (bytes = 0) => (bytes / 1048576).toFixed(1)
     <div class="flex items-center justify-between gap-2 text-[11px] font-semibold">
       <span
         role="status"
-        :class="stage === 'error' ? 'text-rose-700 dark:text-rose-300' : stage === 'done' ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-600 dark:text-slate-300'"
+        :class="stage === 'error' ? 'text-rose-700 dark:text-rose-300' : stage === 'done' || stage === 'restart' ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-600 dark:text-slate-300'"
       >{{ t(`stage_${stage}`) }}</span>
       <bdi v-if="stage === 'downloading'" dir="ltr" class="font-mono text-slate-500 dark:text-slate-400">
         <template v-if="total && total > 0">{{ megabytes(received) }} / {{ megabytes(total) }} MB · {{ percent }}%</template>
@@ -30,7 +30,7 @@ const megabytes = (bytes = 0) => (bytes / 1048576).toFixed(1)
     <p v-if="error" class="text-[11px] text-rose-700 dark:text-rose-300 break-words"><bdi>{{ error }}</bdi></p>
 
     <div
-      v-else-if="stage !== 'done'"
+      v-else-if="stage !== 'done' && stage !== 'restart'"
       class="w-full bg-slate-200 dark:bg-slate-700 rounded-full h-1.5 overflow-hidden"
       role="progressbar"
       :aria-label="t(`stage_${stage}`)"

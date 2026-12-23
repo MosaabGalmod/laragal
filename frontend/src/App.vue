@@ -766,16 +766,19 @@
                   </span>
                 </div>
                 <p class="text-[11px] text-slate-400 font-mono">{{ rt.desc }}</p>
+                <p v-if="isInstalled(rt.name)" class="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                  {{ t('installed_version') }} <bdi dir="ltr" class="font-mono">{{ runtimeUpdates[rt.name]?.current_version }}</bdi>
+                </p>
               </div>
               <button
                 @click="triggerDownloadRuntime(rt.name)"
                 :disabled="isDownloading(rt.name)"
                 class="min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer flex-shrink-0 disabled:opacity-60 disabled:cursor-wait"
-                :class="runtimeUpdates[rt.name]?.has_update ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs' : 'bg-blue-600 hover:bg-blue-700 text-white'"
+                :class="runtimeUpdates[rt.name]?.has_update ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : isInstalled(rt.name) ? 'border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800' : 'bg-blue-600 hover:bg-blue-700 text-white'"
               >
                 <Download class="w-3.5 h-3.5" :class="isDownloading(rt.name) ? 'motion-safe:animate-pulse' : ''" />
                 <span>
-                  {{ isDownloading(rt.name) ? t('download_busy') : downloads[rt.name]?.stage === 'error' ? t('download_retry') : (runtimeUpdates[rt.name]?.has_update ? 'ترقية بنقرة واحدة' : t('download_now')) }}
+                  {{ isDownloading(rt.name) ? t('download_busy') : downloads[rt.name]?.stage === 'error' ? t('download_retry') : (runtimeUpdates[rt.name]?.has_update ? 'ترقية بنقرة واحدة' : isInstalled(rt.name) ? t('reinstall') : t('download_now')) }}
                 </span>
               </button>
             </div>
@@ -1980,7 +1983,7 @@ async function removeRuntime(name: string) {
 
 function isDownloading(name: string) {
   const stage = downloads.value[name]?.stage
-  return Boolean(stage) && stage !== 'done' && stage !== 'error'
+  return Boolean(stage) && stage !== 'done' && stage !== 'restart' && stage !== 'error'
 }
 
 const phpDescriptions: Record<string, string> = {
@@ -2422,8 +2425,8 @@ async function triggerDownloadRuntime(name: string) {
   downloads.value[name] = { stage: 'preparing' }
   notification.value = t('download_started', { name })
   try {
-    await app.UpgradeRuntime(name)
-    downloads.value[name] = { stage: 'done' }
+    const result = await app.UpgradeRuntime(name)
+    downloads.value[name] = { stage: result === 'restart_needed' ? 'restart' : 'done' }
     const update = runtimeUpdates.value[name]
     if (update) {
       update.has_update = false

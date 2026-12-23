@@ -220,7 +220,7 @@ func ExtractZip(zipPath string, destDir string) error {
 			return err
 		}
 
-		outFile, err := os.OpenFile(targetPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, f.Mode())
+		outFile, err := createReplacing(targetPath, f.Mode())
 		if err != nil {
 			return err
 		}

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/laragal/laragal/internal/downloader"
 	"github.com/laragal/laragal/internal/updater"
 )
 
@@ -43,5 +44,9 @@ func (a *App) RemoveRuntime(name string) error {
 	}
 	a.markUserStopped(name)
 	_ = a.supervisor.StopService(name)
+	// Deleting a running version would leave a half-removed folder
+	if busy := downloader.FileInUse(dir); busy != "" {
+		return fmt.Errorf("%s قيد الاستخدام (%s). أوقف خوادم التطوير التي تستخدمه ثم أعد المحاولة", name, busy)
+	}
 	return os.RemoveAll(dir)
 }

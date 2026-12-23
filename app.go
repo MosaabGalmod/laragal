@@ -816,7 +816,13 @@ func (a *App) UpgradeRuntime(name string) (string, error) {
 		_ = a.supervisor.StopService(name)
 	}
 
+	// Processes the app did not start (e.g. artisan serve) keep the old build until restarted
+	inUse := downloader.FileInUse(filepath.Join("bin", name)) != ""
+
 	msg, err := a.DownloadBinary(name)
+	if err == nil && inUse {
+		msg = "restart_needed"
+	}
 	if err != nil {
 		return "", err
 	}
