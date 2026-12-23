@@ -214,6 +214,12 @@ func TestEnsureAdminerInstalled(t *testing.T) {
 }
 
 func TestGetActivePHPPort(t *testing.T) {
+	// no installed engines: the configured default decides the port
+	old, _ := os.Getwd()
+	_ = os.Chdir(t.TempDir())
+	defer func() { _ = os.Chdir(old) }()
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+
 	cfg := config.NewDefaultConfig()
 	cfg.DefaultPHP = "8.3"
 	app := &App{cfg: cfg}
