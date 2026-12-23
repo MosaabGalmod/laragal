@@ -556,7 +556,7 @@
             <Power class="w-3 h-3 text-rose-500" />
             <span>{{ t('quit_app_btn') }}</span>
           </button>
-          <span class="text-slate-400 dark:text-slate-500 font-bold">LaraGal v1.1.0</span>
+          <span class="text-slate-400 dark:text-slate-500 font-bold">LaraGal {{ appVersion }}</span>
         </div>
       </div>
     </footer>
@@ -1292,7 +1292,7 @@ import ProjectRow from './components/ProjectRow.vue'
 import arLocale from './locales/ar.json'
 import enLocale from './locales/en.json'
 
-const appVersion = 'v1.1.0'
+const appVersion = 'v1.1.1'
 
 // Dark theme preference persistence
 const isDark = ref(localStorage.getItem('laragal_theme') !== 'light')
