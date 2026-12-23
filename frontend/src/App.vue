@@ -1915,16 +1915,25 @@ const runtimeUpdates = ref<Record<string, RuntimeUpdateInfo>>({})
 const isCheckingUpdates = ref(false)
 const downloadProgress = ref<Record<string, number>>({})
 
-const availableRuntimes = ref([
-  { name: 'caddy', label: 'Caddy Server v2.8', desc: 'خادم الويب الرئيسي وإدارة شهادات SSL التلقائية' },
-  { name: 'php-8.4', label: 'PHP 8.4 (NTS x64)', desc: 'أحدث إصدار رسمي لمحرك PHP' },
-  { name: 'php-8.3', label: 'PHP 8.3 (NTS x64)', desc: 'إصدار مستقر موصى به لـ Laravel 11/12' },
-  { name: 'php-8.2', label: 'PHP 8.2 (NTS x64)', desc: 'إصدار مستقر متوافق مع المشاريع السابقة' },
-  { name: 'php-8.1', label: 'PHP 8.1 (NTS x64)', desc: 'إصدار متوافق مع مشاريع PHP 8.1 القديمة' },
-  { name: 'mysql', label: 'MariaDB / MySQL Server', desc: 'خادم قواعد البيانات المحمول مع التهيئة التلقائية' },
-  { name: 'redis', label: 'Redis Server (Windows)', desc: 'خادم الكاش وتخزين الجلسات محلياً' },
-  { name: 'mailpit', label: 'Mailpit Server v1.21', desc: 'صيد واختبار رسائل البريد الإلكتروني محلياً' },
-])
+const phpDescriptions: Record<string, string> = {
+  'php-8.3': 'إصدار مستقر موصى به لـ Laravel 11/12',
+  'php-8.2': 'إصدار مستقر متوافق مع المشاريع السابقة',
+  'php-8.1': 'إصدار متوافق مع مشاريع PHP 8.1 القديمة'
+}
+
+// PHP branches come from the live release feed, so new ones appear without an app update
+const availableRuntimes = computed(() => {
+  let php = Object.keys(runtimeUpdates.value).filter(n => n.startsWith('php-'))
+  if (php.length === 0) php = ['php-8.5', 'php-8.4', 'php-8.3', 'php-8.2', 'php-8.1']
+  php.sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
+  return [
+    { name: 'caddy', label: 'Caddy Server', desc: 'خادم الويب الرئيسي وإدارة شهادات SSL التلقائية' },
+    ...php.map(name => ({ name, label: `PHP ${name.slice(4)} (NTS x64)`, desc: phpDescriptions[name] || 'إصدار رسمي من محرك PHP' })),
+    { name: 'mysql', label: 'MariaDB / MySQL Server', desc: 'خادم قواعد البيانات المحمول مع التهيئة التلقائية' },
+    { name: 'redis', label: 'Redis Server (Windows)', desc: 'خادم الكاش وتخزين الجلسات محلياً' },
+    { name: 'mailpit', label: 'Mailpit Server', desc: 'صيد واختبار رسائل البريد الإلكتروني محلياً' }
+  ]
+})
 
 const locales: Record<string, Record<string, string>> = {
   ar: arLocale,
@@ -2288,7 +2297,8 @@ async function handleCreateProject() {
       await (window as any).go.main.App.CreateProject(projectName, newProject.value.type, newProject.value.php)
       await loadSites()
     } catch (e: any) {
-      console.warn("Go backend create project:", e)
+      projectError.value = String(e?.message || e)
+      return
     }
   } else {
     sites.value.push(mapSiteItem({

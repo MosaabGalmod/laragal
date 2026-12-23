@@ -2,14 +2,11 @@
 
 import (
 	"context"
-	"encoding/json"
-	"io"
-	"net/http"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/laragal/laragal/internal/winutil"
 )
@@ -22,96 +19,13 @@ type RuntimeUpdateInfo struct {
 	IsSecurityFix   bool   `json:"is_security_fix"`
 	DownloadURL     string `json:"download_url"`
 	ReleaseNotesURL string `json:"release_notes_url"`
+	SHA256          string `json:"sha256,omitempty"` // integrity check of the download, empty if the feed has none
 }
 
 type CheckOptions struct {
-	PHPReleasesURL    string
-	HTTPTimeout       time.Duration
 	BaseBinDir        string
 	InstalledVersions map[string]string // Optional manual/mocked overrides for testing
-}
-
-type PHPVersionMeta struct {
-	Version    string
-	IsSecurity bool
-	ZipURL     string
-}
-
-func findZipURLRecursive(node interface{}) string {
-	switch val := node.(type) {
-	case map[string]interface{}:
-		for k, v := range val {
-			if k == "url" {
-				if s, ok := v.(string); ok && strings.HasSuffix(strings.ToLower(s), ".zip") {
-					return s
-				}
-			}
-			if found := findZipURLRecursive(v); found != "" {
-				return found
-			}
-		}
-	case []interface{}:
-		for _, item := range val {
-			if found := findZipURLRecursive(item); found != "" {
-				return found
-			}
-		}
-	}
-	return ""
-}
-
-// ParsePHPReleasesJSON parses windows.php.net releases.json feed
-func ParsePHPReleasesJSON(data []byte) (map[string]PHPVersionMeta, error) {
-	var raw map[string]map[string]interface{}
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return nil, err
-	}
-
-	result := make(map[string]PHPVersionMeta)
-
-	for minor, versions := range raw {
-		var latestSemver string
-		var meta PHPVersionMeta
-
-		for verKey, vData := range versions {
-			vMap, ok := vData.(map[string]interface{})
-			if !ok {
-				continue
-			}
-
-			verStr := verKey
-			if v, ok := vMap["version"].(string); ok && v != "" {
-				verStr = v
-			}
-
-			if latestSemver == "" || IsVersionNewer(latestSemver, verStr) {
-				latestSemver = verStr
-				isSec := false
-				if secVal, ok := vMap["security"]; ok {
-					switch s := secVal.(type) {
-					case bool:
-						isSec = s
-					case string:
-						isSec = strings.ToLower(s) == "yes" || strings.ToLower(s) == "true"
-					}
-				}
-
-				zipURL := findZipURLRecursive(vMap)
-
-				meta = PHPVersionMeta{
-					Version:    verStr,
-					IsSecurity: isSec,
-					ZipURL:     zipURL,
-				}
-			}
-		}
-
-		if latestSemver != "" {
-			result[minor] = meta
-		}
-	}
-
-	return result, nil
+	Fetch             func(ctx context.Context, url string) ([]byte, error) // defaults to HTTPS
 }
 
 var fallbackStableVersions = map[string]RuntimeUpdateInfo{
@@ -267,87 +181,88 @@ func DetectInstalledBinaryVersion(binDir string, name string) string {
 
 // CheckUpdates inspects available releases and compares them with current local installations
 func CheckUpdates(ctx context.Context, opts CheckOptions) []RuntimeUpdateInfo {
-	phpURL := opts.PHPReleasesURL
-	if phpURL == "" {
-		phpURL = "https://windows.php.net/downloads/releases/releases.json"
+	fetch := opts.Fetch
+	if fetch == nil {
+		fetch = httpFetch
 	}
-	timeout := opts.HTTPTimeout
-	if timeout <= 0 {
-		timeout = 5 * time.Second
-	}
-
-	// 1. Fetch live PHP releases feed
-	var livePHPReleases map[string]PHPVersionMeta
-	req, err := http.NewRequestWithContext(ctx, "GET", phpURL, nil)
-	if err == nil {
-		req.Header.Set("User-Agent", "LaraGal-Updater/1.0")
-		client := &http.Client{Timeout: timeout}
-		resp, fetchErr := client.Do(req)
-		if fetchErr == nil && resp.StatusCode == http.StatusOK {
-			body, _ := io.ReadAll(resp.Body)
-			_ = resp.Body.Close()
-			livePHPReleases, _ = ParsePHPReleasesJSON(body)
+	installed := func(name string) string {
+		if v := opts.InstalledVersions[name]; v != "" {
+			return v
 		}
+		if opts.BaseBinDir != "" {
+			return DetectInstalledBinaryVersion(opts.BaseBinDir, name)
+		}
+		return ""
 	}
 
-	runtimesToCheck := []string{"caddy", "php-8.5", "php-8.4", "php-8.3", "php-8.2", "php-8.1", "mysql", "redis", "mailpit", "phpmyadmin", "adminer"}
-	if opts.BaseBinDir != "" {
-		if entries, err := os.ReadDir(opts.BaseBinDir); err == nil {
-			for _, e := range entries {
-				if e.IsDir() && strings.HasPrefix(e.Name(), "php-") {
-					found := false
-					for _, r := range runtimesToCheck {
-						if r == e.Name() {
-							found = true
-							break
-						}
-					}
-					if !found {
-						runtimesToCheck = append(runtimesToCheck, e.Name())
-					}
-				}
+	// Every feed is optional: on failure the pinned fallback versions stay in place
+	// ponytail: sequential requests (10s timeout each), parallelize if the manual check feels slow
+	live := map[string]release{}
+	if data, err := fetch(ctx, phpFeedURL); err == nil {
+		branches, _ := ParsePHPReleasesJSON(data)
+		for minor, rel := range branches {
+			if !IsVersionNewer(minor, "8.1") { // 8.1 and newer
+				live["php-"+minor] = rel
 			}
 		}
 	}
-	results := make([]RuntimeUpdateInfo, 0, len(runtimesToCheck))
+	for name, feed := range map[string]struct{ url, asset string }{
+		"caddy":   {caddyFeedURL, "_windows_amd64.zip"},
+		"mailpit": {mailpitFeedURL, "windows-amd64.zip"},
+	} {
+		if data, err := fetch(ctx, feed.url); err == nil {
+			if rel, ok := parseGitHubRelease(data, feed.asset); ok {
+				live[name] = rel
+			}
+		}
+	}
+	// Stay on the installed MariaDB series: crossing series needs a data upgrade
+	series := "10.11"
+	if parts := strings.Split(installed("mysql"), "."); len(parts) >= 2 {
+		series = parts[0] + "." + parts[1]
+	}
+	if data, err := fetch(ctx, fmt.Sprintf(mariaFeedURL, series)); err == nil {
+		if rel, ok := parseMariaDBReleases(data); ok {
+			live["mysql"] = rel
+		}
+	}
 
-	for _, name := range runtimesToCheck {
+	names := []string{"caddy", "php-8.5", "php-8.4", "php-8.3", "php-8.2", "php-8.1", "mysql", "redis", "mailpit", "phpmyadmin", "adminer"}
+	known := map[string]bool{}
+	for _, n := range names {
+		known[n] = true
+	}
+	for name := range live {
+		if !known[name] {
+			names, known[name] = append(names, name), true
+		}
+	}
+	if entries, err := os.ReadDir(opts.BaseBinDir); err == nil {
+		for _, e := range entries {
+			if e.IsDir() && strings.HasPrefix(e.Name(), "php-") && !known[e.Name()] {
+				names, known[e.Name()] = append(names, e.Name()), true
+			}
+		}
+	}
+
+	results := make([]RuntimeUpdateInfo, 0, len(names))
+	for _, name := range names {
 		info, exists := fallbackStableVersions[name]
 		if !exists {
 			info = RuntimeUpdateInfo{Name: name}
 		}
+		info.CurrentVersion = installed(name)
+		if rel, ok := live[name]; ok {
+			info.LatestVersion, info.DownloadURL, info.SHA256 = rel.Version, rel.URL, rel.SHA256
+		}
+		info.HasUpdate = info.CurrentVersion != "" && info.LatestVersion != "" &&
+			IsVersionNewer(info.CurrentVersion, info.LatestVersion)
 
-		// Detect installed version
-		curVer := ""
-		if opts.InstalledVersions != nil {
-			if v, ok := opts.InstalledVersions[name]; ok {
-				curVer = v
+		if info.HasUpdate && strings.HasPrefix(name, "php-") {
+			if data, err := fetch(ctx, phpTagsURL+strings.TrimPrefix(name, "php-")); err == nil {
+				info.IsSecurityFix = hasSecurityRelease(data, info.CurrentVersion, info.LatestVersion)
 			}
 		}
-		if curVer == "" && opts.BaseBinDir != "" {
-			curVer = DetectInstalledBinaryVersion(opts.BaseBinDir, name)
-		}
-		info.CurrentVersion = curVer
-
-		// If live PHP releases available, enrich PHP runtimes
-		if strings.HasPrefix(name, "php-") && livePHPReleases != nil {
-			minorKey := strings.TrimPrefix(name, "php-")
-			if meta, ok := livePHPReleases[minorKey]; ok && meta.Version != "" {
-				info.LatestVersion = meta.Version
-				info.IsSecurityFix = meta.IsSecurity
-				if meta.ZipURL != "" {
-					info.DownloadURL = meta.ZipURL
-				}
-			}
-		}
-
-		// Check if update is available
-		if curVer != "" && info.LatestVersion != "" {
-			info.HasUpdate = IsVersionNewer(curVer, info.LatestVersion)
-		} else {
-			info.HasUpdate = false
-		}
-
 		results = append(results, info)
 	}
 

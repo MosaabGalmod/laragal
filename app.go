@@ -39,6 +39,9 @@ type App struct {
 	cfgPath       string
 	userStopped   map[string]bool
 	userStoppedMu sync.RWMutex
+	scanMu        sync.Mutex // one project scan at a time (UI actions and the folder watcher)
+	updates       []updater.RuntimeUpdateInfo
+	updatesMu     sync.RWMutex
 }
 
 func NewApp() *App {
@@ -133,13 +136,9 @@ func (a *App) startup(ctx context.Context) {
 			runtime.EventsEmit(a.ctx, "services-updated", a.GetServices())
 		}
 
-		// 3. Check runtime updates in background without blocking UI
-		go func() {
-			updates := a.CheckRuntimeUpdates()
-			if a.ctx != nil {
-				runtime.EventsEmit(a.ctx, "runtime-updates", updates)
-			}
-		}()
+		// 3. Keep the UI current without a restart: new projects and new releases
+		go a.watchProjects(ctx)
+		go a.watchUpdates(ctx)
 	}()
 }
 
@@ -703,7 +702,7 @@ func (a *App) InstallSSLTrust() (string, error) {
 }
 
 func (a *App) DownloadBinary(name string) (string, error) {
-	url, err := downloader.GetDownloadURL(name)
+	url, sha, err := a.runtimeDownload(name)
 	if err != nil {
 		return "", err
 	}
@@ -753,6 +752,13 @@ func (a *App) DownloadBinary(name string) (string, error) {
 		return "", err
 	}
 
+	if sha != "" {
+		if err := verifySHA256(zipPath, sha); err != nil {
+			_ = os.Remove(zipPath)
+			return "", err
+		}
+	}
+
 	if err := downloader.ExtractZip(zipPath, destDir); err != nil {
 		_ = os.Remove(zipPath)
 		return "", err
@@ -785,7 +791,11 @@ func (a *App) CheckRuntimeUpdates() []updater.RuntimeUpdateInfo {
 	opts := updater.CheckOptions{
 		BaseBinDir: "bin",
 	}
-	return updater.CheckUpdates(ctx, opts)
+	updates := updater.CheckUpdates(ctx, opts)
+	a.updatesMu.Lock()
+	a.updates = updates
+	a.updatesMu.Unlock()
+	return updates
 }
 
 // UpgradeRuntime stops running service if active, downloads latest release, preserves configs, and restarts service
@@ -845,7 +855,18 @@ APP_DEBUG=true
 		_ = os.WriteFile(filepath.Join(docRoot, "index.php"), []byte(indexPHP), 0644)
 	}
 
-	return a.AddSite(domain, docRoot, phpVersion)
+	if a.cfg.ProjectPHP == nil {
+		a.cfg.ProjectPHP = make(map[string]string)
+	}
+	a.cfg.ProjectPHP[filepath.ToSlash(projectDir)] = projects.NormalizePHPVersion(phpVersion)
+	if err := a.cfg.Save(a.cfgPath); err != nil {
+		return err
+	}
+
+	// A full scan registers the site, starts its PHP, reloads Caddy and syncs hosts
+	a.ScanProjects()
+	a.saveSitesCache()
+	return nil
 }
 
 func (a *App) OpenFolder(folderPath string) error {
@@ -1540,6 +1561,9 @@ func (a *App) FixProjectEnv(projectPath string) (bool, error) {
 
 // ScanProjects scans the projects directory, identifies project types, and populates existing projects
 func (a *App) ScanProjects() []caddy.SiteDef {
+	a.scanMu.Lock()
+	defer a.scanMu.Unlock()
+
 	if a.cfg.ProjectsPath == "" {
 		return a.sites
 	}
