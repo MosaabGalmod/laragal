@@ -198,41 +198,15 @@ func (a *App) findPHPExecutable() string {
 }
 
 func (a *App) findPHPExecutableForVersion(version string) string {
-	normVer := projects.NormalizePHPVersion(version)
-	candidates := []string{
-		filepath.Join("bin", fmt.Sprintf("php-%s", normVer), "php-cgi.exe"),
-		filepath.Join("bin", fmt.Sprintf("php%s", strings.ReplaceAll(normVer, ".", "")), "php-cgi.exe"),
-		filepath.Join("bin", "php", "php-cgi.exe"),
+	engines := phpEngines()
+	if exe := engines[projects.NormalizePHPVersion(version)]; exe != "" {
+		return exe
 	}
-
-	if localApp := os.Getenv("LOCALAPPDATA"); localApp != "" {
-		wingetGlob := filepath.Join(localApp, "Microsoft", "WinGet", "Packages")
-		if entries, err := os.ReadDir(wingetGlob); err == nil {
-			for _, e := range entries {
-				lower := strings.ToLower(e.Name())
-				if strings.Contains(lower, "php") && strings.Contains(lower, normVer) {
-					wingetPHP := filepath.Join(wingetGlob, e.Name(), "php-cgi.exe")
-					if _, statErr := os.Stat(wingetPHP); statErr == nil {
-						candidates = append(candidates, wingetPHP)
-					}
-				}
-			}
-		}
+	// Another version is only acceptable when the user manages PHP through PATH alone
+	if len(engines) == 0 {
+		return a.findPHPExecutable()
 	}
-
-	for _, c := range candidates {
-		if _, err := os.Stat(c); err == nil {
-			return c
-		}
-	}
-
-	if normVer == "8.5" {
-		if fb := a.findPHPExecutableForVersion("8.4"); fb != "" {
-			return fb
-		}
-	}
-
-	return a.findPHPExecutable()
+	return ""
 }
 
 func (a *App) findRedisExecutable() string {
@@ -394,12 +368,11 @@ func (a *App) StartServices() {
 		"PHP_FCGI_MAX_REQUESTS=10000",
 	}
 
-	// 1. Start PHP FastCGI 8.4 and 8.3
-	if php84 := a.findPHPExecutableForVersion("8.4"); php84 != "" {
-		_ = a.supervisor.StartServiceWithEnv("php-8.4", php84, []string{"-b", "127.0.0.1:9084"}, phpEnv, 9084)
-	}
-	if php83 := a.findPHPExecutableForVersion("8.3"); php83 != "" {
-		_ = a.supervisor.StartServiceWithEnv("php-8.3", php83, []string{"-b", "127.0.0.1:9083"}, phpEnv, 9083)
+	// 1. Start the default PHP; project scans start any other version in use
+	def := a.resolvePHP(a.cfg.DefaultPHP)
+	if exe := a.findPHPExecutableForVersion(def); exe != "" {
+		port := projects.PHPPortForVersion(def)
+		_ = a.supervisor.StartServiceWithEnv("php-"+def, exe, []string{"-b", fmt.Sprintf("127.0.0.1:%d", port)}, phpEnv, port)
 	}
 
 	// 2. Start Caddy on 443
@@ -1690,7 +1663,14 @@ func (a *App) ScanProjects() []caddy.SiteDef {
 			phpPort = projects.PHPPortForVersion(phpVer)
 		}
 
+		// Point the site at a version that exists before Caddy is written
+		requested := ""
+		if effective := a.resolvePHP(phpVer); phpPort > 0 && effective != phpVer {
+			requested, phpVer, phpPort = phpVer, effective, projects.PHPPortForVersion(effective)
+		}
+
 		scannedSites = append(scannedSites, caddy.SiteDef{
+			RequestedPHP: requested,
 			Name:        detected.Name,
 			Domain:      detected.Domain,
 			Path:        filepath.ToSlash(detected.Path),
@@ -1716,10 +1696,6 @@ func (a *App) ScanProjects() []caddy.SiteDef {
 		for i := range sites {
 			s := &sites[i]
 			if s.IsWeb && s.PHPPort > 0 && s.PHPVersion != "" {
-				if a.findPHPExecutableForVersion(s.PHPVersion) == "" {
-					s.PHPVersion = projects.NormalizePHPVersion(a.cfg.DefaultPHP)
-					s.PHPPort = projects.PHPPortForVersion(s.PHPVersion)
-				}
 				_ = a.ensurePHPServiceRunning(s.PHPVersion)
 			}
 		}
@@ -1849,9 +1825,8 @@ func (a *App) SyncHosts() (string, error) {
 // getActivePHPPort returns the port of the currently running PHP FastCGI instance, or default port
 func (a *App) getActivePHPPort() int {
 	if a.supervisor != nil {
-		for _, v := range []string{"8.4", "8.3", "8.2", "8.1"} {
-			svcName := "php-" + v
-			if st, ok := a.supervisor.GetServiceStatus(svcName); ok && st.Running {
+		for _, v := range a.InstalledPHPVersions() {
+			if st, ok := a.supervisor.GetServiceStatus("php-" + v); ok && st.Running {
 				return projects.PHPPortForVersion(v)
 			}
 		}
@@ -1860,7 +1835,7 @@ func (a *App) getActivePHPPort() int {
 	if a.cfg != nil && a.cfg.DefaultPHP != "" {
 		defVer = a.cfg.DefaultPHP
 	}
-	return projects.PHPPortForVersion(defVer)
+	return projects.PHPPortForVersion(a.resolvePHP(defVer))
 }
 
 // EnsureAdminerInstalled verifies that data/adminer/index.php is present or writes embedded release

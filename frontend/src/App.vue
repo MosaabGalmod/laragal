@@ -490,6 +490,7 @@
             v-for="site in filteredSites"
             :key="site.domain || site.root_path"
             :site="site"
+            :php-versions="phpVersions"
             :t="t"
             :copied-item="copiedItem"
             :is-running="Boolean(runningProjects[site.domain])"
@@ -638,10 +639,7 @@
               v-model="newProject.php"
               class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
             >
-              <option value="8.4">PHP 8.4 (الأحدث)</option>
-              <option value="8.3">PHP 8.3 (الموصى به لـ Laravel 11/12)</option>
-              <option value="8.2">PHP 8.2</option>
-              <option value="8.1">PHP 8.1</option>
+              <option v-for="v in phpVersions" :key="v" :value="v">PHP {{ v }}</option>
             </select>
           </div>
 
@@ -1003,10 +1001,7 @@
               class="w-full px-3 py-2 rounded-xl text-xs border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               <option value="">الافتراضي العام للبرنامج</option>
-              <option value="PHP 8.4">PHP 8.4</option>
-              <option value="PHP 8.3">PHP 8.3</option>
-              <option value="PHP 8.2">PHP 8.2</option>
-              <option value="PHP 8.1">PHP 8.1</option>
+              <option v-for="v in phpVersions" :key="v" :value="`PHP ${v}`">PHP {{ v }}</option>
             </select>
           </div>
 
@@ -1466,6 +1461,7 @@ interface SiteItem {
   project_type?: string
   type_label?: string
   is_web?: boolean
+  requested_php?: string
 }
 
 function mapSiteItem(item: any): SiteItem {
@@ -1502,6 +1498,7 @@ function mapSiteItem(item: any): SiteItem {
     project_type: projectType,
     type_label: typeLabel,
     is_web: isWeb,
+    requested_php: item.requested_php || '',
   }
 }
 
@@ -1578,14 +1575,12 @@ function isPhpProject(site: SiteItem): boolean {
 }
 
 function extractPhpVersionNumber(ver?: string): string {
-  if (!ver) return '8.3'
-  const clean = ver.replace(/PHP\s*/i, '').trim()
-  if (clean.startsWith('8.5')) return '8.5'
-  if (clean.startsWith('8.4')) return '8.4'
-  if (clean.startsWith('8.3')) return '8.3'
-  if (clean.startsWith('8.2')) return '8.2'
-  if (clean.startsWith('8.1')) return '8.1'
-  return clean || '8.3'
+  return ver?.replace(/PHP\s*/i, '').trim() || '8.3'
+}
+
+const phpPort = (version: string) => {
+  const [major, minor] = version.split('.').map(Number)
+  return 9000 + major * 10 + minor
 }
 
 async function updateSitePHPVersion(site: SiteItem, event: Event) {
@@ -1598,7 +1593,7 @@ async function updateSitePHPVersion(site: SiteItem, event: Event) {
     try {
       const updated = await (window as any).go.main.App.SetProjectPHPVersion(targetPath, newVer)
       site.php_version = `PHP ${newVer}`
-      site.php_port = newVer === '8.5' ? 9085 : (newVer === '8.4' ? 9084 : (newVer === '8.3' ? 9083 : (newVer === '8.2' ? 9082 : 9081)))
+      site.php_port = phpPort(newVer)
       notification.value = `${t('php_version_changed')} ${site.domain} ➔ PHP ${newVer}`
       if (Array.isArray(updated)) {
         sites.value = updated.map(mapSiteItem)
@@ -1608,7 +1603,7 @@ async function updateSitePHPVersion(site: SiteItem, event: Event) {
     }
   } else {
     site.php_version = `PHP ${newVer}`
-    site.php_port = newVer === '8.5' ? 9085 : (newVer === '8.4' ? 9084 : (newVer === '8.3' ? 9083 : (newVer === '8.2' ? 9082 : 9081)))
+    site.php_port = phpPort(newVer)
     notification.value = `${t('php_version_changed')} ${site.domain} ➔ PHP ${newVer}`
   }
 }
@@ -1906,6 +1901,7 @@ onMounted(async () => {
           }
         }
         runtimeUpdates.value = map
+        loadPHPVersions()
       }
     })
     rt.EventsOn('start-on-boot-updated', (val: any) => {
@@ -1932,7 +1928,7 @@ onMounted(async () => {
   Promise.all([
     loadRecentDirectories(),
     loadSites(),
-    loadServices(),
+    loadPHPVersions().then(loadServices),
     checkPortConflicts()
   ])
 })
@@ -1968,6 +1964,7 @@ const unsupportedRuntimes = computed(() =>
 async function refreshRuntimes() {
   const list = await (window as any).go?.main?.App?.CheckRuntimeUpdates?.()
   if (Array.isArray(list)) runtimeUpdates.value = Object.fromEntries(list.map((i: RuntimeUpdateInfo) => [i.name, i]))
+  await loadPHPVersions()
 }
 
 async function removeRuntime(name: string) {
@@ -2012,7 +2009,10 @@ const locales: Record<string, Record<string, string>> = {
 }
 
 function t(key: string, params?: Record<string, string | number>): string {
-  let str = locales[currentLang.value]?.[key] || key
+  // "service_php:8.6" fills {version} in the "service_php" entry
+  const [base, version] = key.split(':')
+  if (version) params = { ...params, version }
+  let str = locales[currentLang.value]?.[base] || base
   if (params) {
     for (const [k, v] of Object.entries(params)) {
       str = str.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v))
@@ -2231,6 +2231,28 @@ function validateProjectName(): boolean {
   return true
 }
 
+const phpVersions = ref<string[]>([])
+
+// Only installed engines get a service card and a place in the version lists
+async function loadPHPVersions() {
+  const list = await (window as any).go?.main?.App?.InstalledPHPVersions?.()
+  if (!Array.isArray(list) || list.length === 0) return
+  phpVersions.value = list
+  if (!list.includes(newProject.value.php)) newProject.value.php = list[list.length - 1]
+
+  const others = services.value.filter(s => !s.id.startsWith('php-'))
+  const cards = list.map(v => ({
+    id: `php-${v}`,
+    name_key: `service_php:${v}`,
+    desc_key: `service_php_desc:${v}`,
+    port: phpPort(v),
+    running: false,
+    credentials: { host: '127.0.0.1', info: 'FastCGI / 8 Workers' }
+  }))
+  services.value = [others[0], ...cards, ...others.slice(1)]
+  await loadServices()
+}
+
 async function loadServices() {
   if ((window as any).go?.main?.App?.GetServices) {
     try {
@@ -2360,7 +2382,7 @@ async function handleCreateProject() {
 
   const projectName = newProject.value.name.trim().toLowerCase()
   const domain = `${projectName}.test`
-  const port = newProject.value.php === '8.4' ? 9084 : (newProject.value.php === '8.3' ? 9083 : 9082)
+  const port = phpPort(newProject.value.php)
   const rootPath = `${projectsDirectory.value.replace(/\\/g, '/')}/${projectName}/public`
 
   if ((window as any).go?.main?.App?.CreateProject) {

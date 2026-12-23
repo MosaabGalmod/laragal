@@ -16,6 +16,7 @@ type SiteDef struct {
 	ProjectType      string `json:"project_type"`
 	TypeLabel        string `json:"type_label"`
 	IsWeb            bool   `json:"is_web"`
+	RequestedPHP     string `json:"requested_php,omitempty"` // configured version when it is not installed
 	DBType           string `json:"db_type,omitempty"`
 	DBName           string `json:"db_name,omitempty"`
 	DBPath           string `json:"db_path,omitempty"`

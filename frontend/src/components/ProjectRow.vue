@@ -82,13 +82,17 @@
               :aria-label="t('change_php_hint')"
               :title="t('change_php_hint')"
             >
-              <option class="bg-white dark:bg-slate-900 text-slate-800 dark:text-white" value="8.5">PHP 8.5</option>
-              <option class="bg-white dark:bg-slate-900 text-slate-800 dark:text-white" value="8.4">PHP 8.4</option>
-              <option class="bg-white dark:bg-slate-900 text-slate-800 dark:text-white" value="8.3">PHP 8.3</option>
-              <option class="bg-white dark:bg-slate-900 text-slate-800 dark:text-white" value="8.2">PHP 8.2</option>
-              <option class="bg-white dark:bg-slate-900 text-slate-800 dark:text-white" value="8.1">PHP 8.1</option>
+              <option
+                v-for="v in (phpVersions.length ? phpVersions : [phpVersionNumber])"
+                :key="v"
+                class="bg-white dark:bg-slate-900 text-slate-800 dark:text-white"
+                :value="v"
+              >PHP {{ v }}</option>
             </select>
           </div>
+          <span v-if="site.requested_php" class="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+            <bdi>{{ t(`php_not_installed:${site.requested_php}`) }}</bdi>
+          </span>
         </div>
       </template>
 
@@ -273,9 +277,11 @@ export interface SiteItem {
   project_type?: string
   type_label?: string
   is_web?: boolean
+  requested_php?: string
 }
 
 interface Props {
+  phpVersions?: string[]
   site: SiteItem
   t: (key: string, params?: Record<string, string | number>) => string
   copiedItem?: string
@@ -288,7 +294,8 @@ const props = withDefaults(defineProps<Props>(), {
   copiedItem: '',
   isRunning: false,
   docRootRelative: '',
-  isPhp: false
+  isPhp: false,
+  phpVersions: () => []
 })
 
 const emit = defineEmits<{
@@ -315,14 +322,7 @@ const projectIcon = computed(() => {
 })
 
 function extractPhpVersionNumber(ver?: string): string {
-  if (!ver) return '8.3'
-  const clean = ver.replace(/PHP\s*/i, '').trim()
-  if (clean.startsWith('8.5')) return '8.5'
-  if (clean.startsWith('8.4')) return '8.4'
-  if (clean.startsWith('8.3')) return '8.3'
-  if (clean.startsWith('8.2')) return '8.2'
-  if (clean.startsWith('8.1')) return '8.1'
-  return clean || '8.3'
+  return ver?.replace(/PHP\s*/i, '').trim() || '8.3'
 }
 
 const phpVersionNumber = computed(() => extractPhpVersionNumber(props.site.php_version))
