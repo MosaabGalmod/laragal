@@ -69,6 +69,13 @@ func (a *App) watchUpdates(ctx context.Context) {
 	}
 }
 
+// emitStage tells the UI which step of an installation is running
+func (a *App) emitStage(name, stage string) {
+	if a.ctx != nil {
+		runtime.EventsEmit(a.ctx, "download-stage", map[string]string{"name": name, "stage": stage})
+	}
+}
+
 // runtimeDownload resolves the newest known URL, falling back to the pinned one
 func (a *App) runtimeDownload(name string) (string, string, error) {
 	a.updatesMu.RLock()

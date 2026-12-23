@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/laragal/laragal/internal/winutil"
 )
@@ -19,6 +20,9 @@ type RuntimeUpdateInfo struct {
 	IsSecurityFix   bool   `json:"is_security_fix"`
 	DownloadURL     string `json:"download_url"`
 	ReleaseNotesURL string `json:"release_notes_url"`
+	Support         string `json:"support,omitempty"`   // "ended" or "ending"
+	SupportEnd      string `json:"support_end,omitempty"` // last day of security support
+	Removable       bool   `json:"removable"`             // installed under bin and safe to delete
 	SHA256          string `json:"sha256,omitempty"` // integrity check of the download, empty if the feed has none
 }
 
@@ -245,6 +249,7 @@ func CheckUpdates(ctx context.Context, opts CheckOptions) []RuntimeUpdateInfo {
 		}
 	}
 
+	ends := supportDates(ctx, fetch, series)
 	results := make([]RuntimeUpdateInfo, 0, len(names))
 	for _, name := range names {
 		info, exists := fallbackStableVersions[name]
@@ -262,6 +267,12 @@ func CheckUpdates(ctx context.Context, opts CheckOptions) []RuntimeUpdateInfo {
 			if data, err := fetch(ctx, phpTagsURL+strings.TrimPrefix(name, "php-")); err == nil {
 				info.IsSecurityFix = hasSecurityRelease(data, info.CurrentVersion, info.LatestVersion)
 			}
+		}
+		info.SupportEnd = ends[name]
+		info.Support = supportState(info.SupportEnd, time.Now())
+		if opts.BaseBinDir != "" && IsRemovable(name) {
+			_, err := os.Stat(filepath.Join(opts.BaseBinDir, name))
+			info.Removable = err == nil
 		}
 		results = append(results, info)
 	}

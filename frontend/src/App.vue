@@ -152,7 +152,7 @@
     >
       <div
         v-if="notification"
-        class="fixed top-16 inset-x-0 mx-auto w-fit max-w-lg z-50 flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-slate-900/95 dark:bg-slate-100/95 text-white dark:text-slate-900 shadow-xl border border-slate-700/80 dark:border-slate-300 text-xs font-medium backdrop-blur-md"
+        class="fixed top-16 inset-x-0 mx-auto w-fit max-w-lg z-[60] flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-slate-900/95 dark:bg-slate-100/95 text-white dark:text-slate-900 shadow-xl border border-slate-700/80 dark:border-slate-300 text-xs font-medium backdrop-blur-md"
       >
         <Info class="w-4 h-4 text-blue-400 dark:text-blue-600 flex-shrink-0" />
         <span class="truncate"><bdi>{{ notification }}</bdi></span>
@@ -162,6 +162,23 @@
 
     <!-- ================= MAIN SCROLLABLE CONTENT ================= -->
     <main class="flex-1 overflow-y-auto px-6 lg:px-8 py-5 space-y-6">
+
+      <div
+        v-for="rt in unsupportedRuntimes"
+        :key="rt.name"
+        role="alert"
+        class="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold"
+        :class="rt.support === 'ended' ? 'border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200' : 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200'"
+      >
+        <span class="flex items-center gap-2">
+          <ShieldAlert class="w-4 h-4 flex-shrink-0" />
+          <!-- LRI…PDI keeps the name and ISO date in reading order inside Arabic text -->
+          <span>{{ t(`support_alert_${rt.support}`, { name: `\u2066${runtimeTitle(rt.name)}\u2069`, date: `\u2066${rt.support_end}\u2069` }) }}</span>
+        </span>
+        <button type="button" class="min-h-[36px] px-3 rounded-lg border border-current cursor-pointer" @click="showDownloadModal = true">
+          {{ t('support_alert_action') }}
+        </button>
+      </div>
       <!-- Projects Directory Strip -->
       <div class="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white/70 dark:bg-slate-900/70 backdrop-blur-xs text-xs">
         <div class="flex items-center gap-2 text-slate-600 dark:text-slate-400">
@@ -728,7 +745,7 @@
           <div
             v-for="rt in availableRuntimes"
             :key="rt.name"
-            class="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-850 space-y-2 transition-all"
+            class="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 space-y-2 transition-all"
             :class="{ 'border-rose-300 dark:border-rose-900/60 bg-rose-50/20 dark:bg-rose-950/20': runtimeUpdates[rt.name]?.has_update && runtimeUpdates[rt.name]?.is_security_fix }"
           >
             <div class="flex items-center justify-between gap-2">
@@ -752,26 +769,32 @@
               </div>
               <button
                 @click="triggerDownloadRuntime(rt.name)"
-                :disabled="downloadingRuntime === rt.name"
-                class="px-3 py-1.5 rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer flex-shrink-0"
+                :disabled="isDownloading(rt.name)"
+                class="min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer flex-shrink-0 disabled:opacity-60 disabled:cursor-wait"
                 :class="runtimeUpdates[rt.name]?.has_update ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs' : 'bg-blue-600 hover:bg-blue-700 text-white'"
               >
-                <Download class="w-3.5 h-3.5" :class="downloadingRuntime === rt.name ? 'animate-bounce' : ''" />
+                <Download class="w-3.5 h-3.5" :class="isDownloading(rt.name) ? 'motion-safe:animate-pulse' : ''" />
                 <span>
-                  {{ downloadingRuntime === rt.name ? `${downloadProgress[rt.name] || 0}%` : (runtimeUpdates[rt.name]?.has_update ? 'ترقية بنقرة واحدة' : t('download_now')) }}
+                  {{ isDownloading(rt.name) ? t('download_busy') : downloads[rt.name]?.stage === 'error' ? t('download_retry') : (runtimeUpdates[rt.name]?.has_update ? 'ترقية بنقرة واحدة' : t('download_now')) }}
                 </span>
               </button>
             </div>
-            <div v-if="downloadingRuntime === rt.name" class="w-full bg-slate-200 dark:bg-slate-700 rounded-full h-1.5 overflow-hidden">
-              <div
-                class="bg-blue-600 h-1.5 rounded-full transition-all duration-200"
-                :style="{ width: `${downloadProgress[rt.name] || 0}%` }"
-              ></div>
-            </div>
+            <RuntimeRemoval
+              v-if="isInstalled(rt.name) && !isDownloading(rt.name)"
+              :name="runtimeTitle(rt.name)"
+              :support="runtimeUpdates[rt.name]?.support"
+              :support-end="runtimeUpdates[rt.name]?.support_end"
+              :removable="Boolean(runtimeUpdates[rt.name]?.removable)"
+              :external="/^(php-|redis$|mailpit$)/.test(rt.name)"
+              :t="t"
+              @remove="removeRuntime(rt.name)"
+            />
+            <DownloadStatus v-if="downloads[rt.name]" v-bind="downloads[rt.name]" :t="t" />
           </div>
         </div>
 
-        <div class="pt-3 border-t border-slate-100 dark:border-slate-800 flex justify-end">
+        <div class="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+          <p class="text-[11px] text-slate-500 dark:text-slate-400">{{ t('download_keep_open') }}</p>
           <button
             @click="showDownloadModal = false"
             class="px-3 py-1.5 text-xs font-semibold rounded-lg text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
@@ -1254,6 +1277,8 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted } from 'vue'
+import RuntimeRemoval from './components/RuntimeRemoval.vue'
+import DownloadStatus, { type DownloadState } from './components/DownloadStatus.vue'
 import {
   Server, Globe, Plus, ShieldCheck, Sun, Moon,
   Lock, CheckCircle2, Info, Download,
@@ -1276,7 +1301,6 @@ const isDark = ref(localStorage.getItem('laragal_theme') !== 'light')
 const currentLang = ref<'ar' | 'en'>('ar')
 const showNewModal = ref(false)
 const showDownloadModal = ref(false)
-const downloadingRuntime = ref('')
 const notification = ref('')
 const copiedItem = ref('')
 const projectError = ref('')
@@ -1858,9 +1882,17 @@ onMounted(async () => {
       }
     })
     rt.EventsOn('download-progress', (data: any) => {
-      if (data && data.name) {
-        downloadProgress.value[data.name] = Number(data.percent) || 0
+      if (data && isDownloading(data.name)) {
+        downloads.value[data.name] = {
+          stage: 'downloading',
+          percent: Number(data.percent) || 0,
+          received: Number(data.downloaded) || 0,
+          total: Number(data.total) || 0
+        }
       }
+    })
+    rt.EventsOn('download-stage', (data: any) => {
+      if (data && isDownloading(data.name)) downloads.value[data.name] = { stage: data.stage }
     })
     rt.EventsOn('runtime-updates', (list: any) => {
       if (Array.isArray(list)) {
@@ -1909,11 +1941,47 @@ interface RuntimeUpdateInfo {
   has_update: boolean
   is_security_fix: boolean
   download_url: string
+  support?: string
+  support_end?: string
+  removable?: boolean
 }
 
 const runtimeUpdates = ref<Record<string, RuntimeUpdateInfo>>({})
 const isCheckingUpdates = ref(false)
-const downloadProgress = ref<Record<string, number>>({})
+const downloads = ref<Record<string, DownloadState>>({})
+
+const runtimeTitle = (name: string) => name.startsWith('php-') ? `PHP ${name.slice(4)}` : name === 'mysql' ? 'MariaDB' : name
+
+function isInstalled(name: string) {
+  const info = runtimeUpdates.value[name]
+  return Boolean(info && (info.current_version || info.removable))
+}
+
+const unsupportedRuntimes = computed(() =>
+  Object.values(runtimeUpdates.value).filter(rt => rt.support && isInstalled(rt.name))
+)
+
+// Re-read what is installed after adding or removing a runtime
+async function refreshRuntimes() {
+  const list = await (window as any).go?.main?.App?.CheckRuntimeUpdates?.()
+  if (Array.isArray(list)) runtimeUpdates.value = Object.fromEntries(list.map((i: RuntimeUpdateInfo) => [i.name, i]))
+}
+
+async function removeRuntime(name: string) {
+  try {
+    await (window as any).go.main.App.RemoveRuntime(name)
+    delete downloads.value[name]
+    notification.value = t('remove_done', { name: runtimeTitle(name) })
+    await refreshRuntimes()
+  } catch (err: any) {
+    downloads.value[name] = { stage: 'error', error: String(err?.message || err) }
+  }
+}
+
+function isDownloading(name: string) {
+  const stage = downloads.value[name]?.stage
+  return Boolean(stage) && stage !== 'done' && stage !== 'error'
+}
 
 const phpDescriptions: Record<string, string> = {
   'php-8.3': 'إصدار مستقر موصى به لـ Laravel 11/12',
@@ -2348,55 +2416,25 @@ async function checkUpdatesNow() {
 }
 
 async function triggerDownloadRuntime(name: string) {
-  downloadingRuntime.value = name
-  downloadProgress.value[name] = 0
-  notification.value = `جاري بدء تنزيل وتثبيت حزمة ${name}...`
+  const app = (window as any).go?.main?.App
+  if (!app?.UpgradeRuntime || isDownloading(name)) return
 
-  if ((window as any).go?.main?.App?.UpgradeRuntime) {
-    try {
-      const msg = await (window as any).go.main.App.UpgradeRuntime(name)
-      downloadingRuntime.value = ''
-      downloadProgress.value[name] = 100
-      if (runtimeUpdates.value[name]) {
-        runtimeUpdates.value[name].has_update = false
-        runtimeUpdates.value[name].current_version = runtimeUpdates.value[name].latest_version
-      }
-      notification.value = msg || `تمت ترقية وتثبيت حزمة ${name} بنجاح.`
-      return
-    } catch (err: any) {
-      console.warn("Upgrade err:", err)
-      downloadingRuntime.value = ''
-      notification.value = `خطأ أثناء ترقية حزمة ${name}: ${err?.message || err}`
-      return
+  downloads.value[name] = { stage: 'preparing' }
+  notification.value = t('download_started', { name })
+  try {
+    await app.UpgradeRuntime(name)
+    downloads.value[name] = { stage: 'done' }
+    const update = runtimeUpdates.value[name]
+    if (update) {
+      update.has_update = false
+      update.current_version = update.latest_version
     }
+    notification.value = t('download_done', { name })
+    await refreshRuntimes()
+  } catch (err: any) {
+    const error = String(err?.message || err)
+    downloads.value[name] = { stage: 'error', error }
+    notification.value = t('download_failed', { name, error })
   }
-
-  if ((window as any).go?.main?.App?.DownloadBinary) {
-    try {
-      const msg = await (window as any).go.main.App.DownloadBinary(name)
-      downloadingRuntime.value = ''
-      downloadProgress.value[name] = 100
-      notification.value = msg || `تم تجهيز وتثبيت حزمة ${name} بنجاح.`
-      return
-    } catch (err: any) {
-      console.warn("Download err:", err)
-      downloadingRuntime.value = ''
-      notification.value = `خطأ أثناء تنزيل حزمة ${name}: ${err?.message || err}`
-      return
-    }
-  }
-
-  const interval = setInterval(() => {
-    if ((downloadProgress.value[name] || 0) < 95) {
-      downloadProgress.value[name] = (downloadProgress.value[name] || 0) + 15
-    }
-  }, 200)
-
-  setTimeout(() => {
-    clearInterval(interval)
-    downloadProgress.value[name] = 100
-    downloadingRuntime.value = ''
-    notification.value = `تم تجهيز وتثبيت حزمة ${name} بنجاح في مجلد bin/${name}.`
-  }, 1500)
 }
 </script>

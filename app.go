@@ -39,6 +39,7 @@ type App struct {
 	cfgPath       string
 	userStopped   map[string]bool
 	userStoppedMu sync.RWMutex
+	installing    sync.Map   // runtimes being downloaded, one at a time per name
 	scanMu        sync.Mutex // one project scan at a time (UI actions and the folder watcher)
 	updates       []updater.RuntimeUpdateInfo
 	updatesMu     sync.RWMutex
@@ -702,6 +703,7 @@ func (a *App) InstallSSLTrust() (string, error) {
 }
 
 func (a *App) DownloadBinary(name string) (string, error) {
+	a.emitStage(name, "connecting")
 	url, sha, err := a.runtimeDownload(name)
 	if err != nil {
 		return "", err
@@ -753,12 +755,14 @@ func (a *App) DownloadBinary(name string) (string, error) {
 	}
 
 	if sha != "" {
+		a.emitStage(name, "verifying")
 		if err := verifySHA256(zipPath, sha); err != nil {
 			_ = os.Remove(zipPath)
 			return "", err
 		}
 	}
 
+	a.emitStage(name, "installing")
 	if err := downloader.ExtractZip(zipPath, destDir); err != nil {
 		_ = os.Remove(zipPath)
 		return "", err
@@ -800,7 +804,13 @@ func (a *App) CheckRuntimeUpdates() []updater.RuntimeUpdateInfo {
 
 // UpgradeRuntime stops running service if active, downloads latest release, preserves configs, and restarts service
 func (a *App) UpgradeRuntime(name string) (string, error) {
+	if _, busy := a.installing.LoadOrStore(name, true); busy {
+		return "", fmt.Errorf("%s: تنزيل هذه الحزمة جارٍ بالفعل", name)
+	}
+	defer a.installing.Delete(name)
+
 	wasRunning := false
+	a.emitStage(name, "stopping")
 	if status, exists := a.supervisor.GetServiceStatus(name); exists && status.Running {
 		wasRunning = true
 		_ = a.supervisor.StopService(name)
@@ -812,6 +822,7 @@ func (a *App) UpgradeRuntime(name string) (string, error) {
 	}
 
 	if wasRunning {
+		a.emitStage(name, "restarting")
 		_, _ = a.ToggleService(name)
 	}
 

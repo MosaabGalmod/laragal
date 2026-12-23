@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/laragal/laragal/internal/updater"
 )
@@ -22,6 +23,7 @@ func TestProjectsSignatureChanges(t *testing.T) {
 	}
 
 	// composer create-project fills the folder after it was first seen
+	time.Sleep(100 * time.Millisecond) // NTFS folder times are coarse
 	if err := os.WriteFile(filepath.Join(project, "composer.json"), []byte("{}"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -48,5 +50,13 @@ func TestVerifySHA256(t *testing.T) {
 	}
 	if verifySHA256(file, "00") == nil {
 		t.Fatal("mismatch must fail")
+	}
+}
+
+func TestUpgradeRuntimeRejectsDuplicate(t *testing.T) {
+	a := &App{}
+	a.installing.Store("caddy", true)
+	if _, err := a.UpgradeRuntime("caddy"); err == nil {
+		t.Fatal("a second download of the same runtime must be rejected")
 	}
 }
