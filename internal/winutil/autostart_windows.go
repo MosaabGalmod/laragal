@@ -39,7 +39,8 @@ func SetStartOnBoot(appName string, exePath string, enabled bool) error {
 			exePath = absPath
 		}
 
-		k, err := registry.OpenKey(registry.CURRENT_USER, runRegistryKey, registry.SET_VALUE)
+		// a fresh profile may not have the Run key yet
+		k, _, err := registry.CreateKey(registry.CURRENT_USER, runRegistryKey, registry.SET_VALUE)
 		if err != nil {
 			return fmt.Errorf("failed to open run registry key: %w", err)
 		}
