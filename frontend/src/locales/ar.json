@@ -73,6 +73,8 @@
   "service_php": "محرك PHP {version}",
   "service_php_desc": "محرك FastCGI للمشاريع المضبوطة على PHP {version}",
   "php_not_installed": "PHP {version} غير مثبّت",
+  "app_update_available": "يتوفر إصدار جديد من LaraGal: ⁦{version}⁩",
+  "app_update_open": "فتح صفحة التنزيل",
   "downloading": "جاري التنزيل...",
   "open_folder": "فتح المجلد",
   "open_vscode": "فتح في VS Code",

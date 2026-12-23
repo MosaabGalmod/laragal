@@ -73,6 +73,8 @@
   "service_php": "PHP {version} engine",
   "service_php_desc": "FastCGI engine for projects set to PHP {version}",
   "php_not_installed": "PHP {version} is not installed",
+  "app_update_available": "A new LaraGal version is available: {version}",
+  "app_update_open": "Open download page",
   "downloading": "Downloading...",
   "open_folder": "Open Folder",
   "open_vscode": "Open in VS Code",
