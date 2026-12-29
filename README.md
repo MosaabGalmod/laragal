@@ -31,7 +31,7 @@
 1. **Zero-Warning Local SSL (`https://*.test`):** Embedded internal Certificate Authority (CA) powered by Caddy that installs into the Windows Trust Store and Firefox NSS database with zero browser security warnings.
 2. **Multi-Language & Reverse Proxy Engine:** Native support for PHP (Laravel, WordPress, Bedrock), standalone Go web applications with built-in reverse proxy routing, Node.js frontends, static HTML sites, and Python web assets.
 3. **Simultaneous Multi-PHP Isolation:** Runs multiple PHP FastCGI versions concurrently (`8.1`, `8.2`, `8.3`, `8.4`) on isolated local loopback ports (`:9081..:9084`).
-4. **Ultra-Low Memory Footprint:** Native Go engine and Windows WebView2 runtime—uses only **25–35 MB RAM** at idle (compared to 250 MB+ for Electron and 2–4 GB for Docker/WSL2).
+4. **Small Footprint:** Native Go engine on the Windows WebView2 runtime. A single executable of about **12 MB**, using roughly **100 MB RAM** including its WebView2 processes (the Go process alone is about 12 MB). Services such as PHP and MariaDB are extra.
 5. **Portable Supervised Services:** Bundled MySQL/MariaDB, Redis, and Mailpit (local email catcher) running cleanly in portable directories with no Windows registry pollution.
 6. **Bilingual BiDi-Compliant Desktop UI:** Ergonomic Arabic (RTL) and English (LTR) desktop interface. Window controls (`✕`, `▢`, `—`) dynamically position on the physical left in Arabic mode and physical right in English mode.
 
@@ -60,12 +60,12 @@ LaraGal features an intelligent project detector (`internal/projects/detector.go
 
 | Feature | LaraGal (v1.0.0) | Laragon | Laravel Herd (Win) | XAMPP | Docker / Sail |
 |---|---|---|---|---|---|
-| **Idle Memory (RAM)** | **~30 MB** | ~50 MB | ~150 MB | ~140 MB | **2000–4000 MB+** |
+| **Idle Memory (RAM)** | **~100 MB** | ~50 MB | ~150 MB | ~140 MB | **2000–4000 MB+** |
 | **Local SSL (`*.test`)** | **100% Trusted & Automated** | Unreliable / Red Warnings | Automated | Painful / Manual | Complex / Manual |
 | **Multi-Language Hosting** | **PHP, Go, Rust, .NET, Python, Node, Ruby, Java, Flutter** | PHP only | PHP only (Node via CLI) | PHP & Perl | Multi-container overhead |
 | **Concurrent Multi-PHP** | **Yes (Per-site simultaneous)** | No (Global switch only) | **Paid (Herd Pro)** | No | Yes (Container overhead) |
 | **Process Supervision** | **Built-in Multi-Runtime Runner** | No | No | No | Compose dependent |
-| **Binary Size** | **~7.3 MB** | ~180 MB | ~120 MB | ~160 MB | Multi-Gigabyte |
+| **Binary Size** | **~12 MB** | ~180 MB | ~120 MB | ~160 MB | Multi-Gigabyte |
 | **Managed DB & Mailpit** | **Included Free** | Partial (HeidiSQL) | **Paid (Herd Pro)** | phpMyAdmin only | Manual Compose |
 | **BiDi & Arabic UI** | **Native RTL/LTR Compliant** | English only | English only | English only | N/A |
 | **License** | **BSL 1.1 (Free for Dev)** | Freeware (Stagnant) | Freemium ($99-$199/yr) | GPL | Open Source |
@@ -181,7 +181,7 @@ build.bat
    - توليد شهادات أمان موثوقة بنسبة 100% لنطاقات `*.test` وحقن شهادة الجذر `(Root CA)` تلقائياً في متجر شهادات ويندوز ومتصفح فايرفوكس دون أي تحذيرات أمنية حمراء.
 
 3. **خفيف على موارد النظام**:
-   - ملف تنفيذي وحيد بحجم تقريبي `7.3MB` واستهلاك ذاكرة في وضع الخمول يتراوح بين `25-35MB` فقط (مقارنة بأكثر من `250MB` لتطبيقات Electron وأكثر من `2GB` لبيئات Docker).
+   - ملف تنفيذي وحيد بحجم تقريبي `12MB`، ويستهلك نحو `100MB` من الذاكرة مع عمليات `WebView2` التابعة له، دون الخدمات مثل `PHP` و `MariaDB`.
 
 4. **خدمات مدمجة ومحمولة**:
    - خوادم `MySQL` و `Redis` وأداة اختبار واعتراض البريد `Mailpit` مع واجهة ويب على المنفذ `8025`، تعمل جميعها في مجلدات محمولة دون تلويث لسجل النظام `(Registry)`.
